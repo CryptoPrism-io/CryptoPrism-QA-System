@@ -34,6 +34,9 @@ def _ssl_connect_args() -> dict:
 
 # Every query that failed during this run. A check whose query fails used to be
 # dropped silently, so QA reported green on errors; run_qa.py now fails on these.
+# History tables, and how many days of them the daily checks read.
+RECENT_DAYS = {'1K_coins_ohlcv': 8}
+
 QUERY_FAILURES: list = []
 
 
@@ -503,6 +506,17 @@ class DatabaseManager:
                 'error': str(e)
             }
     
+    @staticmethod
+    def _rows_to_check(table: str) -> str:
+        """What the daily checks read of a table: all of it, or the recent rows of a history table.
+
+        The price history has 2.7 million rows and the checks read it about 25 times a day.
+        """
+        days = RECENT_DAYS.get(table)
+        if days is None:
+            return f'"{table}"'
+        return f"""(SELECT * FROM "{table}" WHERE "timestamp" >= now() - interval '{days} days') AS recent"""
+
     def execute_performance_query_safe(self, database: str, table_name: str, query_template: str, description: str = "") -> Dict[str, Any]:
         """
         Execute a performance query with proper table name handling.
@@ -532,7 +546,7 @@ class DatabaseManager:
         actual_table_name = table_info['actual_name']
         
         # Execute query with actual table name - use quoted identifier for safety
-        query = query_template.format(table=f'"{actual_table_name}"')
+        query = query_template.format(table=self._rows_to_check(actual_table_name))
         result = self.execute_performance_query(database, query, description)
         
         if result.get('status') != 'success':
